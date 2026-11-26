@@ -79,7 +79,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   // Cada compilación en GitHub sube el número, así el móvil acepta la actualización
-                  versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+                  versionCode = 1000 + (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
                   versionName = "2.0"
               }
 
@@ -207,7 +207,7 @@ jobs:
                   if (cargados != null) return
                   synchronized(this) {
                       if (cargados != null) return
-                      val raw = GZIPInputStream(ctx.assets.open("mensajes.json.gz")).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                      val raw = leerMensajes(ctx)
                       val arr = JSONObject(raw).getJSONArray("tramos")
                       cargados = (0 until arr.length()).map { i ->
                           val t = arr.getJSONObject(i)
@@ -223,6 +223,26 @@ jobs:
                           })
                       }
                   }
+              }
+
+              /**
+               * Lee el archivo de mensajes. Va comprimido con un nombre que no acaba en ".gz", porque al compilar
+               * Android descomprime los ".gz" y les quita la extensión. Por si acaso, prueba también los otros nombres
+               * y detecta si el contenido está comprimido o no.
+               */
+              private fun leerMensajes(ctx: Context): String {
+                  var error: Exception? = null
+                  for (nombre in listOf("mensajes.bin", "mensajes.json.gz", "mensajes.json")) {
+                      try {
+                          val bytes = ctx.assets.open(nombre).use { it.readBytes() }
+                          val gz = bytes.size > 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()
+                          return if (gz) GZIPInputStream(bytes.inputStream()).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                          else String(bytes, Charsets.UTF_8)
+                      } catch (e: Exception) {
+                          error = e
+                      }
+                  }
+                  throw error ?: IllegalStateException("Sin mensajes")
               }
 
               /** Claves de los mensajes leídos en versiones anteriores ("tramo:mensaje") pasadas a las nuevas. */
@@ -2086,7 +2106,7 @@ jobs:
           }
           CAMINO_EOF
           mkdir -p "app/src/main/assets"
-          base64 -d > "app/src/main/assets/mensajes.json.gz" <<'CAMINO_EOF'
+          base64 -d > "app/src/main/assets/mensajes.bin" <<'CAMINO_EOF'
           H4sICM4DB2sC/21lbnNhamVzLmpzb24AnL1LjyRnkh36VwK9ji5Mz0MzylkIRbKmOVfVJNXkEBgI
           WnhGeGZ6ycM9xz0iNVGCFnepv6AdgbshBC4G3LUuIGDyj10755h9D3fPrNKFhOliVWaE+/ewx7Fj
           x/7rb85Tcxrn39z8x//6m/98+s3Nn735s/1v+st9M/3m5jfvm92X46mZDs1v9r858WfO9tfv5t1d
@@ -5160,7 +5180,9 @@ jobs:
       - name: Poner las imágenes de cabecera
         run: |
           mkdir -p app/src/main/assets/img
-          if [ -f imagenes.zip ]; then unzip -o -q imagenes.zip -d app/src/main/assets/img; else echo 'Falta imagenes.zip: la app saldrá sin imágenes de cabecera'; fi
+          if [ ! -f imagenes.zip ] && [ -f imagenes.txt ]; then tr -cd 'A-Za-z0-9+/=' < imagenes.txt | base64 -d > imagenes.zip || rm -f imagenes.zip; fi
+          if [ -f imagenes.zip ]; then unzip -o -q imagenes.zip -d app/src/main/assets/img || echo 'imagenes no válidas'; else echo 'Falta imagenes.txt: la app saldrá sin imágenes de cabecera'; fi
+          ls app/src/main/assets/img
 
       - name: Descargar las letras (Google Fonts, licencia OFL)
         run: |
