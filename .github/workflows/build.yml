@@ -80,7 +80,7 @@ jobs:
                   targetSdk = 35
                   // Cada compilación en GitHub sube el número, así el móvil acepta la actualización
                   versionCode = 1000 + (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-                  versionName = "2.1"
+                  versionName = "2.2"
               }
 
               // Llave fija incluida en el proyecto: permite instalar versiones nuevas encima de la anterior
@@ -148,6 +148,10 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+
+                  <activity
+                      android:name=".MapaActivity"
+                      android:exported="false" />
 
                   <!-- Health Connect exige una pantalla que explique para qué se usan los datos -->
                   <activity
@@ -922,6 +926,7 @@ jobs:
               private lateinit var nextTv: TextView
               private lateinit var bookTv: TextView
               private lateinit var mientrasBox: LinearLayout
+              private lateinit var mapaPrev: MapaView
               private lateinit var offsetTv: TextView
               private lateinit var dailyTv: TextView
               private lateinit var quotesTv: TextView
@@ -1060,6 +1065,8 @@ jobs:
                   bookTv.text = st.bookDate
                   bookTv.visibility = if (st.bookDate.isEmpty()) View.GONE else View.VISIBLE
                   renderMientras(pos)
+                  mapaPrev.poner(total)
+                  mapaPrev.centrarEnFrodo()
 
                   val off = store.offsetKm
                   offsetTv.text = if (off > 0) "Incluye ${Journey.km(off)} km que ya llevabas." else "¿Ya llevabas km andados? Súmalos aquí."
@@ -1572,6 +1579,12 @@ jobs:
                   where.addView(bookTv, gap(6))
                   mientrasBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                   where.addView(mientrasBox, gap(10))
+                  mapaPrev = MapaView(this, false).apply {
+                      anchoInicial = 900f
+                      setOnClickListener { startActivity(Intent(this@MainActivity, MapaActivity::class.java)) }
+                  }
+                  where.addView(label("EL MAPA · TOCA PARA VERLO ENTERO"), gap(14))
+                  where.addView(mapaPrev, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(230)).apply { topMargin = dp(6) })
                   col.addView(where, gap(16))
                   col.addView(button("Leer un mensaje del viaje", true) { readOneNow() }, gap(14))
 
@@ -1721,7 +1734,7 @@ jobs:
                           "(Éowyn Challenge). Las distancias marcadas con ≈, incluida toda la vuelta, son aproximadas."
                   }, gap(28))
                   col.addView(text(11f, E.soft).apply {
-                      text = "Cabecera: ${E.credito} Letras de Google Fonts y Noto Sans Runic, con licencia OFL. Versión 2.1."
+                      text = "Cabecera: ${E.credito} Mapa de la Tierra Media: Juan M. Villa. Letras de Google Fonts y Noto Sans Runic, con licencia OFL. Versión 2.2."
                       alpha = 0.8f
                   }, gap(10))
 
@@ -2175,6 +2188,692 @@ jobs:
 
               fun linea(p: Paso): String =
                   p.lugar + ": " + p.que + (if (p.km != null) " · ≈ " + Journey.km(p.km, 0) + " km" else "")
+          }
+          CAMINO_EOF
+          mkdir -p "app/src/main/java/com/buri/caminofrodo"
+          cat > "app/src/main/java/com/buri/caminofrodo/MapaActivity.kt" <<'CAMINO_EOF'
+          package com.buri.caminofrodo
+
+          import android.graphics.Color
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Bundle
+          import android.util.TypedValue
+          import android.view.Gravity
+          import android.view.View
+          import android.widget.Button
+          import android.widget.FrameLayout
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import androidx.activity.ComponentActivity
+          import androidx.core.view.ViewCompat
+          import androidx.core.view.WindowCompat
+          import androidx.core.view.WindowInsetsCompat
+
+          /** El mapa de la Tierra Media a pantalla completa: dónde está Frodo y dónde está cada grupo. */
+          class MapaActivity : ComponentActivity() {
+
+              private lateinit var E: Estilo
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val store = Store(this)
+                  E = Estilos.get(store.estilo)
+                  val total = store.cachedTotal
+                  val pos = Journey.posInLap(total)
+
+                  val root = FrameLayout(this).apply { setBackgroundColor(E.bg) }
+                  val mapa = MapaView(this, true).apply {
+                      anchoInicial = 1000f
+                      poner(total)
+                  }
+                  root.addView(mapa, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+                  // Botones de arriba
+                  val barra = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.START
+                      setPadding(dp(10), dp(8), dp(10), 0)
+                  }
+                  barra.addView(boton("← Volver") { finish() })
+                  barra.addView(boton("Frodo") { mapa.centrarEnFrodo() }, margen(8))
+                  barra.addView(boton("Ver todo") { mapa.verTodo() }, margen(8))
+                  root.addView(barra, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+
+                  // Leyenda de abajo
+                  val ley = leyenda(pos)
+                  val lp = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+                      setMargins(dp(10), 0, dp(10), dp(10))
+                  }
+                  root.addView(ley, lp)
+
+                  ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+                      val b = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+                      barra.setPadding(dp(10) + b.left, dp(8) + b.top, dp(10) + b.right, 0)
+                      lp.setMargins(dp(10) + b.left, 0, dp(10) + b.right, dp(10) + b.bottom)
+                      ley.layoutParams = lp
+                      insets
+                  }
+                  setContentView(root)
+                  WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
+              }
+
+              private fun leyenda(pos: Double): View {
+                  val dia = Paralelo.dia(pos)
+                  val grupos = if (dia != null && dia <= Paralelo.FIN + 0.5) Paralelo.ahora(dia) else emptyList()
+
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = redondo(withAlpha(E.card, 0xEE), E.cardStroke)
+                      setPadding(dp(14), dp(10), dp(14), dp(10))
+                  }
+                  val titulo = if (dia != null && grupos.isNotEmpty()) "LA TIERRA MEDIA · " + Paralelo.fecha(dia).uppercase(Journey.ES)
+                  else "LA TIERRA MEDIA"
+                  box.addView(texto(11f, E.accent, true).apply {
+                      text = titulo
+                      letterSpacing = 0.08f
+                  })
+                  box.addView(fila(0xFFE0A81C.toInt(), Mapa.nombreFrodo(pos), Journey.lastMajor(pos).name), gap(6))
+                  for (p in grupos) {
+                      val col = if (p.grupo == 'g') (if (E.light) 0xFF8C8C84.toInt() else 0xFFF4F4F0.toInt()) else Mapa.colorGrupo(p.grupo)
+                      box.addView(fila(col, Paralelo.nombre(p.grupo, p.dia), p.lugar), gap(4))
+                  }
+                  box.addView(texto(11f, E.soft, false).apply {
+                      text = "Pellizca para acercar · arrastra para moverte · doble toque para alejar. Posiciones aproximadas."
+                  }, gap(8))
+                  return box
+              }
+
+              private fun fila(color: Int, quien: String, donde: String): View {
+                  val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  row.addView(TextView(this).apply {
+                      text = "●"
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                      setTextColor(color)
+                      setPadding(0, 0, dp(8), 0)
+                  })
+                  row.addView(texto(14f, E.ink, false).apply { text = "$quien: $donde" },
+                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  return row
+              }
+
+              private fun texto(sp: Float, color: Int, etiqueta: Boolean): TextView = TextView(this).apply {
+                  setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+                  setTextColor(color)
+                  typeface = if (etiqueta) Letras.get(this@MapaActivity, E.fLabel, E.wLabel) else Letras.get(this@MapaActivity, E.fBody, E.wBody)
+              }
+
+              private fun boton(t: String, onClick: () -> Unit): Button = Button(this).apply {
+                  text = t
+                  isAllCaps = false
+                  typeface = Letras.get(this@MapaActivity, E.fBody, E.wBody)
+                  setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                  setTextColor(E.btn2Fg)
+                  background = redondo(withAlpha(E.btn2Bg, 0xEE), E.btn2Stroke)
+                  minHeight = 0
+                  minimumHeight = 0
+                  setPadding(dp(14), dp(8), dp(14), dp(8))
+                  setOnClickListener { onClick() }
+              }
+
+              private fun redondo(fill: Int, stroke: Int) = GradientDrawable().apply {
+                  setColor(fill)
+                  cornerRadius = dp(E.radius.coerceAtLeast(6)).toFloat()
+                  setStroke(dp(1), stroke)
+              }
+
+              private fun withAlpha(color: Int, a: Int): Int = Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
+
+              private fun margen(startDp: Int) = LinearLayout.LayoutParams(
+                  LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+              ).apply { marginStart = dp(startDp) }
+
+              private fun gap(top: Int) = LinearLayout.LayoutParams(
+                  LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+              ).apply { topMargin = dp(top) }
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+          }
+          CAMINO_EOF
+          mkdir -p "app/src/main/java/com/buri/caminofrodo"
+          cat > "app/src/main/java/com/buri/caminofrodo/Mapa.kt" <<'CAMINO_EOF'
+          package com.buri.caminofrodo
+
+          import android.content.Context
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.graphics.Canvas
+          import android.graphics.DashPathEffect
+          import android.graphics.Paint
+          import android.graphics.Path
+          import android.graphics.PointF
+          import android.graphics.RectF
+          import android.graphics.Typeface
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.GestureDetector
+          import android.view.MotionEvent
+          import android.view.ScaleGestureDetector
+          import android.view.View
+
+          /**
+           * Mapa de la Tierra Media (assets/img/mapa.webp, 3000 × 2294 px) con la ruta de Frodo y los demás grupos encima.
+           * Las coordenadas son píxeles de esa imagen y están medidas a ojo sobre el mapa: son orientativas.
+           */
+          object Mapa {
+              const val W = 3000f
+              const val H = 2294f
+
+              data class Pt(val km: Double, val x: Float, val y: Float)
+
+              /** km dentro de la vuelta, x, y. Ida: de Bolsón Cerrado al Monte del Destino. */
+              private val IDA = doubleArrayOf(
+                  0.0, 915.0, 642.0,
+                  15.0, 935.0, 652.0,
+                  30.0, 952.0, 662.0,
+                  50.0, 972.0, 670.0,
+                  62.0, 982.0, 678.0,
+                  75.0, 996.0, 686.0,
+                  92.0, 1008.0, 694.0,
+                  110.0, 1010.0, 712.0,
+                  125.0, 1030.0, 708.0,
+                  140.0, 1045.0, 700.0,
+                  175.0, 1050.0, 674.0,
+                  217.0, 1058.0, 668.0,
+                  250.0, 1105.0, 650.0,
+                  320.0, 1170.0, 642.0,
+                  390.0, 1213.0, 636.0,
+                  450.0, 1250.0, 642.0,
+                  530.0, 1290.0, 648.0,
+                  600.0, 1316.0, 652.0,
+                  650.0, 1375.0, 630.0,
+                  715.0, 1427.0, 661.0,
+                  737.0, 1466.0, 634.0,
+                  800.0, 1450.0, 700.0,
+                  850.0, 1410.0, 770.0,
+                  900.0, 1345.0, 858.0,
+                  1000.0, 1427.0, 838.0,
+                  1070.0, 1397.0, 860.0,
+                  1110.0, 1383.0, 872.0,
+                  1150.0, 1377.0, 880.0,
+                  1180.0, 1395.0, 886.0,
+                  1210.0, 1418.0, 890.0,
+                  1260.0, 1458.0, 886.0,
+                  1380.0, 1505.0, 920.0,
+                  1480.0, 1545.0, 925.0,
+                  1550.0, 1572.0, 958.0,
+                  1700.0, 1690.0, 1068.0,
+                  1820.0, 1716.0, 1128.0,
+                  1990.0, 1702.0, 1245.0,
+                  2040.0, 1708.0, 1268.0,
+                  2075.0, 1700.0, 1290.0,
+                  2095.0, 1704.0, 1286.0,
+                  2106.0, 1712.0, 1288.0,
+                  2180.0, 1738.0, 1262.0,
+                  2250.0, 1768.0, 1238.0,
+                  2290.0, 1795.0, 1262.0,
+                  2330.0, 1830.0, 1285.0,
+                  2380.0, 1880.0, 1295.0,
+                  2420.0, 1915.0, 1306.0,
+                  2470.0, 1895.0, 1345.0,
+                  2520.0, 1872.0, 1378.0,
+                  2560.0, 1858.0, 1388.0,
+                  2620.0, 1878.0, 1478.0,
+                  2680.0, 1903.0, 1466.0,
+                  2730.0, 1950.0, 1468.0,
+                  2760.0, 1962.0, 1455.0,
+                  2790.0, 1990.0, 1440.0,
+                  2830.0, 2005.0, 1420.0,
+                  2863.0, 2015.0, 1408.0
+              )
+
+              /** km desde el Monte del Destino (se les suma Journey.OUT_KM), x, y. */
+              private val VUELTA = doubleArrayOf(
+                  50.0, 2015.0, 1408.0,
+                  100.0, 1865.0, 1400.0,
+                  200.0, 1822.0, 1458.0,
+                  280.0, 1822.0, 1458.0,
+                  350.0, 1700.0, 1385.0,
+                  477.0, 1560.0, 1332.0,
+                  779.0, 1472.0, 1292.0,
+                  919.0, 1410.0, 1262.0,
+                  1056.0, 1335.0, 1180.0,
+                  1150.0, 1330.0, 1150.0,
+                  1345.0, 1292.0, 1000.0,
+                  1779.0, 1380.0, 885.0,
+                  1860.0, 1335.0, 862.0,
+                  2000.0, 1425.0, 775.0,
+                  2165.0, 1466.0, 634.0,
+                  2187.0, 1427.0, 661.0,
+                  2300.0, 1360.0, 655.0,
+                  2455.0, 1213.0, 636.0,
+                  2647.0, 1058.0, 668.0,
+                  2690.0, 1005.0, 680.0,
+                  2717.0, 953.0, 682.0,
+                  2745.0, 935.0, 662.0,
+                  2770.0, 925.0, 650.0,
+                  2795.0, 916.0, 643.0,
+                  2800.0, 915.0, 642.0
+              )
+
+              val RUTA: List<Pt> by lazy {
+                  val l = ArrayList<Pt>()
+                  var i = 0
+                  while (i < IDA.size) { l.add(Pt(IDA[i], IDA[i + 1].toFloat(), IDA[i + 2].toFloat())); i += 3 }
+                  i = 0
+                  while (i < VUELTA.size) {
+                      l.add(Pt(VUELTA[i] + Journey.OUT_KM, VUELTA[i + 1].toFloat(), VUELTA[i + 2].toFloat())); i += 3
+                  }
+                  l.sortedBy { it.km }
+              }
+
+              /** Lugares de las paradas de los grupos (nombre de Paso.lugar -> x, y). */
+              private val LUGARES: Map<String, PointF> = mapOf(
+                  "Puente de Khazad-dûm" to PointF(1418f, 890f),
+                  "Bajo Moria" to PointF(1410f, 885f),
+                  "Zirakzigil" to PointF(1412f, 858f),
+                  "Lothlórien" to PointF(1545f, 925f),
+                  "Hacia Fangorn" to PointF(1520f, 1040f),
+                  "Parth Galen" to PointF(1700f, 1295f),
+                  "Emyn Muil" to PointF(1722f, 1240f),
+                  "Rohan" to PointF(1590f, 1215f),
+                  "Llanuras de Rohan" to PointF(1555f, 1215f),
+                  "Linde de Fangorn" to PointF(1495f, 1165f),
+                  "Fangorn" to PointF(1465f, 1125f),
+                  "Sala del Manantial" to PointF(1490f, 1135f),
+                  "Valle Emboscado" to PointF(1440f, 1135f),
+                  "Edoras" to PointF(1470f, 1292f),
+                  "Isengard" to PointF(1335f, 1178f),
+                  "Abismo de Helm" to PointF(1410f, 1262f),
+                  "Oeste del Folde" to PointF(1455f, 1262f),
+                  "Dol Baran" to PointF(1338f, 1128f),
+                  "El Sagrario" to PointF(1435f, 1318f),
+                  "Anórien" to PointF(1650f, 1375f),
+                  "Erech" to PointF(1475f, 1405f),
+                  "Minas Tirith" to PointF(1815f, 1462f),
+                  "Calembel" to PointF(1525f, 1490f),
+                  "Linhir" to PointF(1618f, 1615f),
+                  "Pelargir" to PointF(1775f, 1633f),
+                  "Anduin" to PointF(1805f, 1540f),
+                  "Campos del Pelennor" to PointF(1815f, 1452f),
+                  "Osgiliath" to PointF(1845f, 1448f),
+                  "La Encrucijada" to PointF(1880f, 1478f),
+                  "Ithilien" to PointF(1865f, 1395f),
+                  "Desolación del Morannon" to PointF(1895f, 1285f),
+                  "La Puerta Negra" to PointF(1917f, 1307f),
+                  "Bosque de Drúadan" to PointF(1755f, 1410f)
+              )
+
+              private fun lugar(nombre: String): PointF? = LUGARES[nombre]
+
+              /** Dónde está Frodo en la imagen, según los km de la vuelta. */
+              fun punto(pos: Double): PointF {
+                  val r = RUTA
+                  val p = pos.coerceIn(0.0, Journey.LAP_KM)
+                  for (i in 0 until r.size - 1) {
+                      val a = r[i]
+                      val b = r[i + 1]
+                      if (p <= b.km) {
+                          val f = if (b.km > a.km) ((p - a.km) / (b.km - a.km)).toFloat() else 0f
+                          return PointF(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f)
+                      }
+                  }
+                  return PointF(r.last().x, r.last().y)
+              }
+
+              /** Puntos del recorrido entre dos posiciones de la vuelta (incluye los extremos). */
+              fun trayecto(desde: Double, hasta: Double): List<PointF> {
+                  val out = ArrayList<PointF>()
+                  if (hasta <= desde) return out
+                  out.add(punto(desde))
+                  for (q in RUTA) if (q.km > desde && q.km < hasta) out.add(PointF(q.x, q.y))
+                  out.add(punto(hasta))
+                  return out
+              }
+
+              /** Dónde está un grupo el día [dia] del libro; null si aún no existe o ya ha acabado su historia. */
+              fun puntoGrupo(g: Char, dia: Double): PointF? {
+                  if (!Paralelo.activo(g, dia)) return null
+                  val l = Paralelo.pasos.filter { it.grupo == g }
+                  val i = l.indexOfLast { it.dia <= dia + 0.001 }
+                  if (i < 0) return null
+                  val a = lugar(l[i].lugar) ?: return null
+                  val n = l.getOrNull(i + 1) ?: return PointF(a.x, a.y)
+                  val b = lugar(n.lugar) ?: return PointF(a.x, a.y)
+                  val f = if (n.dia > l[i].dia) ((dia - l[i].dia) / (n.dia - l[i].dia)).coerceIn(0.0, 1.0).toFloat() else 0f
+                  return PointF(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f)
+              }
+
+              /** Camino que lleva hecho un grupo hasta el día [dia]. */
+              fun rastroGrupo(g: Char, dia: Double): List<PointF> {
+                  val out = ArrayList<PointF>()
+                  for (p in Paralelo.pasos) {
+                      if (p.grupo != g || p.dia > dia + 0.001) continue
+                      val q = lugar(p.lugar) ?: continue
+                      val last = out.lastOrNull()
+                      if (last == null || last.x != q.x || last.y != q.y) out.add(PointF(q.x, q.y))
+                  }
+                  puntoGrupo(g, dia)?.let { out.add(it) }
+                  return out
+              }
+
+              fun nombreFrodo(pos: Double): String = when {
+                  pos >= Journey.OUT_KM -> "Frodo y sus compañeros"
+                  pos >= Journey.RAUROS_KM -> "Frodo y Sam"
+                  pos >= 737.0 -> "Frodo y la Compañía"
+                  else -> "Frodo"
+              }
+
+              val COLOR_RUTA_IDA = 0xFFC62828.toInt()
+              val COLOR_RUTA_VUELTA = 0xFF1F6E8C.toInt()
+              fun colorGrupo(g: Char): Int = when (g) {
+                  'a' -> 0xFF2F5FA8.toInt()
+                  'm' -> 0xFF3F8A2A.toInt()
+                  else -> 0xFFF4F4F0.toInt()
+              }
+              fun letraGrupo(g: Char): String = when (g) {
+                  'a' -> "A"
+                  'm' -> "M"
+                  else -> "G"
+              }
+          }
+
+          /** Imagen del mapa: se decodifica una vez, en segundo plano, y la comparten todas las pantallas. */
+          object MapaCache {
+              @Volatile var bmp: Bitmap? = null
+              @Volatile var terminado = false
+              private var cargando = false
+              private val esperando = ArrayList<() -> Unit>()
+
+              fun pedir(ctx: Context, alListo: () -> Unit) {
+                  synchronized(this) {
+                      if (terminado) {
+                          alListo()
+                          return
+                      }
+                      esperando.add(alListo)
+                      if (cargando) return
+                      cargando = true
+                  }
+                  val app = ctx.applicationContext
+                  Thread {
+                      var b: Bitmap? = null
+                      var muestreo = 1
+                      while (b == null && muestreo <= 4) {
+                          try {
+                              val o = BitmapFactory.Options().apply { inSampleSize = muestreo }
+                              b = app.assets.open("img/mapa.webp").use { BitmapFactory.decodeStream(it, null, o) }
+                              if (b == null) break
+                          } catch (e: OutOfMemoryError) {
+                              muestreo *= 2
+                          } catch (e: Exception) {
+                              break
+                          }
+                      }
+                      val avisar = ArrayList<() -> Unit>()
+                      synchronized(this) {
+                          bmp = b
+                          terminado = true
+                          cargando = false
+                          avisar.addAll(esperando)
+                          esperando.clear()
+                      }
+                      Handler(Looper.getMainLooper()).post { avisar.forEach { it() } }
+                  }.start()
+              }
+          }
+
+          /** Vista del mapa. Interactiva (zoom con dos dedos, arrastrar, doble toque) o fija como vista previa. */
+          class MapaView(ctx: Context, private val interactivo: Boolean) : View(ctx) {
+
+              private val dens = resources.displayMetrics.density
+              private var s = 1f
+              private var tx = 0f
+              private var ty = 0f
+              private var minS = 0.1f
+              private val maxS = 2.6f
+              private var total = 0.0
+              private var enfocado = false
+
+              /** Ancho del mapa (en px de la imagen) que se ve al enfocar a Frodo. */
+              var anchoInicial = 1100f
+
+              private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+              private val linea = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  style = Paint.Style.STROKE
+                  strokeCap = Paint.Cap.ROUND
+                  strokeJoin = Paint.Join.ROUND
+              }
+              private val relleno = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+              private val texto = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  typeface = Typeface.DEFAULT_BOLD
+                  textAlign = Paint.Align.CENTER
+              }
+              private val dest = RectF(0f, 0f, Mapa.W, Mapa.H)
+
+              private val escala = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                  override fun onScale(d: ScaleGestureDetector): Boolean {
+                      zoom(d.scaleFactor, d.focusX, d.focusY)
+                      return true
+                  }
+              })
+
+              private val gestos = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
+                  override fun onDown(e: MotionEvent): Boolean = true
+                  override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+                      tx -= dx
+                      ty -= dy
+                      limitar()
+                      invalidate()
+                      return true
+                  }
+
+                  override fun onDoubleTap(e: MotionEvent): Boolean {
+                      val destino = if (s < minS * 1.6f) minS * 2.6f else minS
+                      zoom(destino / s, e.x, e.y)
+                      return true
+                  }
+              })
+
+              init {
+                  MapaCache.pedir(ctx) { invalidate() }
+              }
+
+              fun poner(totalKm: Double) {
+                  total = totalKm
+                  invalidate()
+              }
+
+              fun centrarEnFrodo() {
+                  val p = Mapa.punto(Journey.posInLap(total))
+                  s = (width / anchoInicial).coerceIn(minS, maxS)
+                  tx = width / 2f - p.x * s
+                  ty = height / 2f - p.y * s
+                  limitar()
+                  invalidate()
+              }
+
+              fun verTodo() {
+                  s = minS
+                  limitar()
+                  invalidate()
+              }
+
+              private fun zoom(factor: Float, fx: Float, fy: Float) {
+                  val ns = (s * factor).coerceIn(minS, maxS)
+                  val f = ns / s
+                  tx = fx - (fx - tx) * f
+                  ty = fy - (fy - ty) * f
+                  s = ns
+                  limitar()
+                  invalidate()
+              }
+
+              private fun limitar() {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  val mw = Mapa.W * s
+                  val mh = Mapa.H * s
+                  tx = if (mw <= w) (w - mw) / 2f else tx.coerceIn(w - mw, 0f)
+                  ty = if (mh <= h) (h - mh) / 2f else ty.coerceIn(h - mh, 0f)
+              }
+
+              override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                  super.onSizeChanged(w, h, oldw, oldh)
+                  if (w <= 0 || h <= 0) return
+                  minS = minOf(w / Mapa.W, h / Mapa.H)
+                  if (!enfocado) {
+                      enfocado = true
+                      centrarEnFrodo()
+                  } else {
+                      s = s.coerceIn(minS, maxS)
+                      limitar()
+                  }
+              }
+
+              override fun onTouchEvent(e: MotionEvent): Boolean {
+                  if (!interactivo) return super.onTouchEvent(e)
+                  if (e.actionMasked == MotionEvent.ACTION_DOWN) parent?.requestDisallowInterceptTouchEvent(true)
+                  escala.onTouchEvent(e)
+                  if (!escala.isInProgress) gestos.onTouchEvent(e)
+                  return true
+              }
+
+              // ---------------- Dibujo ----------------
+
+              private fun px(dp: Float): Float = dp * dens / s
+
+              private fun camino(puntos: List<PointF>): Path {
+                  val p = Path()
+                  puntos.forEachIndexed { i, q -> if (i == 0) p.moveTo(q.x, q.y) else p.lineTo(q.x, q.y) }
+                  return p
+              }
+
+              override fun onDraw(c: Canvas) {
+                  c.drawColor(0xFFE6D8B5.toInt())
+                  c.save()
+                  c.translate(tx, ty)
+                  c.scale(s, s)
+                  val b = MapaCache.bmp
+                  if (b != null) {
+                      c.drawBitmap(b, null, dest, bmpPaint)
+                  } else if (MapaCache.terminado) {
+                      relleno.color = 0xFFF1E6C8.toInt()
+                      c.drawRect(dest, relleno)
+                      texto.color = 0xFF6A5A3C.toInt()
+                      texto.textSize = px(15f)
+                      c.drawText("Falta el archivo mapa.webp en el repositorio", Mapa.W / 2f, Mapa.H / 2f, texto)
+                  }
+                  dibujarRuta(c)
+                  dibujarGrupos(c)
+                  dibujarFrodo(c)
+                  c.restore()
+              }
+
+              private fun dibujarRuta(c: Canvas) {
+                  val pos = Journey.posInLap(total)
+                  val todo = Mapa.RUTA.map { PointF(it.x, it.y) }
+
+                  // Lo que falta: línea discontinua y tenue
+                  linea.pathEffect = DashPathEffect(floatArrayOf(px(7f), px(6f)), 0f)
+                  linea.color = 0xAA4A3018.toInt()
+                  linea.strokeWidth = px(2f)
+                  c.drawPath(camino(todo), linea)
+                  linea.pathEffect = null
+
+                  // Lo andado: ida en rojo, vuelta en azul, con un borde claro para que se vea sobre el dibujo
+                  val ida = Mapa.trayecto(0.0, minOf(pos, Journey.OUT_KM))
+                  val vuelta = Mapa.trayecto(Journey.OUT_KM, pos)
+                  for ((lista, color) in listOf(ida to Mapa.COLOR_RUTA_IDA, vuelta to Mapa.COLOR_RUTA_VUELTA)) {
+                      if (lista.size < 2) continue
+                      val p = camino(lista)
+                      linea.color = 0xCCFFF6DC.toInt()
+                      linea.strokeWidth = px(6f)
+                      c.drawPath(p, linea)
+                      linea.color = color
+                      linea.strokeWidth = px(3.4f)
+                      c.drawPath(p, linea)
+                  }
+
+                  // Hitos
+                  for (m in Journey.majors) {
+                      val q = Mapa.punto(m.km)
+                      val alcanzado = m.km <= pos
+                      relleno.color = if (alcanzado) 0xFF5A1010.toInt() else 0xFFFFF3D6.toInt()
+                      c.drawCircle(q.x, q.y, px(3.2f), relleno)
+                      if (!alcanzado) {
+                          linea.color = 0xFF4A3018.toInt()
+                          linea.strokeWidth = px(1.2f)
+                          c.drawCircle(q.x, q.y, px(3.2f), linea)
+                      }
+                  }
+              }
+
+              private fun dibujarGrupos(c: Canvas) {
+                  val pos = Journey.posInLap(total)
+                  val dia = Paralelo.dia(pos) ?: return
+                  if (dia > Paralelo.FIN + 0.5) return
+                  for (g in Paralelo.GRUPOS) {
+                      val ahora = Mapa.puntoGrupo(g, dia) ?: continue
+                      val rastro = Mapa.rastroGrupo(g, dia)
+                      if (rastro.size >= 2) {
+                          val ruta = camino(rastro)
+                          if (g == 'g') {
+                              // Gandalf va de blanco: un borde oscuro debajo para que se vea sobre el pergamino
+                              linea.color = 0xCC2A2A2A.toInt()
+                              linea.strokeWidth = px(5f)
+                              c.drawPath(ruta, linea)
+                          }
+                          linea.pathEffect = DashPathEffect(floatArrayOf(px(2f), px(5f)), 0f)
+                          linea.color = if (g == 'g') 0xFFFFFFFF.toInt() else Mapa.colorGrupo(g)
+                          linea.strokeWidth = px(3f)
+                          c.drawPath(ruta, linea)
+                          linea.pathEffect = null
+                      }
+                      val dx = when (g) { 'a' -> -6f; 'm' -> 6f; else -> 0f }
+                      val dy = when (g) { 'g' -> 7f; else -> -5f }
+                      val x = ahora.x + px(dx)
+                      val y = ahora.y + px(dy)
+                      relleno.color = Mapa.colorGrupo(g)
+                      c.drawCircle(x, y, px(7.5f), relleno)
+                      linea.color = if (g == 'g') 0xFF2A2A2A.toInt() else 0xFFFFFFFF.toInt()
+                      linea.strokeWidth = px(1.8f)
+                      c.drawCircle(x, y, px(7.5f), linea)
+                      texto.color = if (g == 'g') 0xFF2A2A2A.toInt() else 0xFFFFFFFF.toInt()
+                      texto.textSize = px(9f)
+                      c.drawText(Mapa.letraGrupo(g), x, y + px(3.2f), texto)
+                  }
+              }
+
+              private fun dibujarFrodo(c: Canvas) {
+                  val pos = Journey.posInLap(total)
+                  val q = Mapa.punto(pos)
+                  relleno.color = 0x55FFD54F.toInt()
+                  c.drawCircle(q.x, q.y, px(15f), relleno)
+                  linea.color = 0xAAC62828.toInt()
+                  linea.strokeWidth = px(1.6f)
+                  c.drawCircle(q.x, q.y, px(15f), linea)
+                  relleno.color = 0xFFE0A81C.toInt()
+                  c.drawCircle(q.x, q.y, px(8f), relleno)
+                  linea.color = 0xFF5A1010.toInt()
+                  linea.strokeWidth = px(2.4f)
+                  c.drawCircle(q.x, q.y, px(8f), linea)
+                  relleno.color = 0xFF5A1010.toInt()
+                  c.drawCircle(q.x, q.y, px(3f), relleno)
+
+                  val nombre = Mapa.nombreFrodo(pos)
+                  texto.textAlign = Paint.Align.LEFT
+                  texto.textSize = px(13f)
+                  val tx0 = q.x + px(16f)
+                  val ty0 = q.y - px(12f)
+                  texto.style = Paint.Style.STROKE
+                  texto.strokeWidth = px(3.5f)
+                  texto.color = 0xEEFFF6DC.toInt()
+                  c.drawText(nombre, tx0, ty0, texto)
+                  texto.style = Paint.Style.FILL
+                  texto.color = 0xFF5A1010.toInt()
+                  c.drawText(nombre, tx0, ty0, texto)
+                  texto.textAlign = Paint.Align.CENTER
+              }
           }
           CAMINO_EOF
           mkdir -p "app/src/main/java/com/buri/caminofrodo"
@@ -5873,6 +6572,14 @@ jobs:
           if [ -f imagenes.zip ]; then unzip -o -q imagenes.zip -d app/src/main/assets/img || echo 'imagenes no válidas'; else echo 'Falta imagenes.txt: la app saldrá sin imágenes de cabecera'; fi
           ls app/src/main/assets/img
 
+      - name: Poner el mapa
+        run: |
+          mkdir -p app/src/main/assets/img
+          if [ -f mapa.webp ]; then cp mapa.webp app/src/main/assets/img/mapa.webp
+          elif [ -f mapa.txt ]; then tr -cd 'A-Za-z0-9+/=' < mapa.txt | base64 -d > app/src/main/assets/img/mapa.webp || rm -f app/src/main/assets/img/mapa.webp
+          else echo 'Falta mapa.webp: el mapa saldrá sin dibujo de fondo'; fi
+          ls -la app/src/main/assets/img/mapa.webp || true
+
       - name: Descargar las letras (Google Fonts, licencia OFL)
         run: |
           mkdir -p app/src/main/assets/fonts
@@ -5907,7 +6614,7 @@ jobs:
       - name: Publicar descarga
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1-${{ github.run_number }}
-          name: El Camino de Frodo 2.1 (${{ github.run_number }})
+          tag_name: v2.2-${{ github.run_number }}
+          name: El Camino de Frodo 2.2 (${{ github.run_number }})
           files: CaminoDeFrodo.apk
           make_latest: true
